@@ -45,7 +45,7 @@ namespace Openlayer.Tracing
             }
             catch (Exception ex)
             {
-                step.Metadata["error"] = ex.Message;
+                step.Metadata["Exceptions"] = Tracer.ErrorText(ex);
                 throw;
             }
             finally
