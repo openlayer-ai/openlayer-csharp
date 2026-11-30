@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/openlayer-ai/openlayer-csharp/compare/v0.1.0...v0.2.0) (2026-11-30)
+
+
+### Features
+
+* add tracing (Openlayer.Tracing) and an IChatClient middleware ([eb75d5b](https://github.com/openlayer-ai/openlayer-csharp/commit/eb75d5b3a9ffbd988d4144336b1ceb3e66ab9e2b))
+* add tracing (Openlayer.Tracing) and an IChatClient middleware ([cb87ed1](https://github.com/openlayer-ai/openlayer-csharp/commit/cb87ed131bf3153b646d04a25be9164a53856cda))
+
 ## 0.1.0 (2026-11-23)
 
 
