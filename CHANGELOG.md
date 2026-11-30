@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/openlayer-ai/openlayer-csharp/compare/v0.2.0...v0.2.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **tracing:** match the Python SDK for tool steps, errors and timing ([f73c71d](https://github.com/openlayer-ai/openlayer-csharp/commit/f73c71da6f00482e74674963329a0d3efca65052))
+* **tracing:** match the Python SDK for tool steps, errors and timing ([0cbfb24](https://github.com/openlayer-ai/openlayer-csharp/commit/0cbfb2465d5a69133d0c6124ee8ef1df29741457))
+
 ## [0.2.0](https://github.com/openlayer-ai/openlayer-csharp/compare/v0.1.0...v0.2.0) (2026-11-30)
 
 
