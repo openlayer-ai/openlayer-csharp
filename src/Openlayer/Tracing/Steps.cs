@@ -181,6 +181,7 @@ namespace Openlayer.Tracing
                 case StepType.ChatCompletion: return new ChatCompletionStep(name, inputs, metadata);
                 case StepType.Agent: return new AgentStep(name, inputs, metadata);
                 case StepType.Retriever: return new RetrieverStep(name, inputs, metadata);
+                case StepType.Tool: return new ToolStep(name, inputs, metadata);
                 default: return new Step(name, type, inputs, metadata);
             }
         }
@@ -252,10 +253,14 @@ namespace Openlayer.Tracing
         /// <summary>The action the agent took.</summary>
         public object? Action { get; set; }
 
+        /// <summary>The kind of agent.</summary>
+        public string? AgentType { get; set; }
+
         internal override void WriteFields(IDictionary<string, object?> fields)
         {
             fields["tool"] = Tool;
             fields["action"] = Action;
+            fields["agentType"] = AgentType;
         }
     }
 
@@ -276,8 +281,32 @@ namespace Openlayer.Tracing
         }
     }
 
+    /// <summary>A tool call step.</summary>
+    public sealed class ToolStep : Step
+    {
+        internal ToolStep(string name, object? inputs, IDictionary<string, object?>? metadata)
+            : base(name, StepType.Tool, inputs, metadata)
+        {
+        }
+
+        /// <summary>The function name. Defaults to the step name.</summary>
+        public string? FunctionName { get; set; }
+
+        /// <summary>The call arguments. Defaults to the step inputs.</summary>
+        public object? Arguments { get; set; }
+
+        internal override void WriteFields(IDictionary<string, object?> fields)
+        {
+            fields["functionName"] = FunctionName ?? Name;
+            fields["arguments"] = Arguments ?? Inputs;
+        }
+    }
+
     internal static class Clock
     {
-        public static double NowSeconds() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+        private const long UnixEpochTicks = 621355968000000000L;
+
+        /// <summary>Seconds since the Unix epoch, with sub-millisecond resolution like Python's time.time().</summary>
+        public static double NowSeconds() => (DateTime.UtcNow.Ticks - UnixEpochTicks) / (double)TimeSpan.TicksPerSecond;
     }
 }

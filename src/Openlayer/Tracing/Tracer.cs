@@ -135,7 +135,7 @@ namespace Openlayer.Tracing
                 }
                 catch (Exception ex)
                 {
-                    step.Metadata["error"] = ex.Message;
+                    step.Metadata["Exceptions"] = ErrorText(ex);
                     throw;
                 }
             }
@@ -155,7 +155,7 @@ namespace Openlayer.Tracing
                 }
                 catch (Exception ex)
                 {
-                    step.Metadata["error"] = ex.Message;
+                    step.Metadata["Exceptions"] = ErrorText(ex);
                     throw;
                 }
             }
@@ -177,7 +177,7 @@ namespace Openlayer.Tracing
                 }
                 catch (Exception ex)
                 {
-                    step.Metadata["error"] = ex.Message;
+                    step.Metadata["Exceptions"] = ErrorText(ex);
                     throw;
                 }
             }
@@ -283,6 +283,9 @@ namespace Openlayer.Tracing
                 await all.ConfigureAwait(false);
             }
         }
+
+        // Same key and text as the Python SDK, so dashboards and filters match across SDKs.
+        internal static string ErrorText(Exception ex) => string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message;
 
         /// <summary>
         /// Create a step without making it the active step. Used for steps that end in a different
