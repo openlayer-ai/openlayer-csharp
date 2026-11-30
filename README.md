@@ -70,6 +70,50 @@ Query parameters go in the configuration callback:
 var page = await client.Projects.GetAsync(c => { c.QueryParameters.Name = "churn"; c.QueryParameters.PerPage = 50; });
 ```
 
+## Tracing
+
+Trace your LLM app, and each request becomes a trace in an Openlayer inference pipeline: inputs,
+output, nested steps, model, tokens and latency. The rows have the same columns as the Python and
+TypeScript SDKs, so the same tests and dashboards apply.
+
+```sh
+export OPENLAYER_API_KEY=...
+export OPENLAYER_INFERENCE_PIPELINE_ID=...
+```
+
+```csharp
+using Microsoft.Extensions.AI;
+using Openlayer.Tracing;
+
+// Any Microsoft.Extensions.AI chat client (OpenAI, Azure OpenAI, Ollama, ...). Each call becomes a
+// chat completion step with the model, the token counts and the model parameters.
+IChatClient chat = new OpenAI.Chat.ChatClient("gpt-4o-mini", openAiKey).AsIChatClient().WithOpenlayerTracing();
+
+var answer = await Tracer.TraceAsync("answer", new { question }, async () =>
+{
+    var docs = await Tracer.TraceAsync("retrieve", new { question }, () => SearchAsync(question), StepType.Retriever);
+    var response = await chat.GetResponseAsync($"Context: {string.Join("\n", docs)}\n\nQuestion: {question}");
+    return response.Text;
+});
+
+await Tracer.FlushAsync(); // before a short-lived process exits
+```
+
+- **Steps nest by async flow.** A step that starts inside another step is its child; concurrent
+  requests are separate traces. The root step's inputs become the row's input columns, and its
+  return value is the `output` column.
+- **Manual steps:** `using var step = Tracer.StartStep("rerank", StepType.Tool, inputs); ... step.Output = result;`
+  (dispose it in the method that started it). Record an LLM call that you made yourself with
+  `Tracer.AddChatCompletionStep(...)`.
+- **Users and sessions:** `Tracer.SetUserId("u1")` and `Tracer.SetSessionId("s1")` fill the
+  `user_id` / `session_id` columns. `Tracer.UpdateCurrentTrace(metadata)` adds trace columns.
+- **Publishing** runs in the background and never throws into your code; use
+  `TracerOptions.OnPublishError` to see failures. Set `OPENLAYER_DISABLE_PUBLISH=true` to turn it
+  off. `Tracer.Configure(new TracerOptions { ... })` sets the API key, pipeline, base URL or client
+  in code.
+- The chat client middleware needs the provider's `Microsoft.Extensions.AI` adapter, for example
+  the `Microsoft.Extensions.AI.OpenAI` package for `AsIChatClient()`.
+
 ## Configuration
 
 | Option (`OpenlayerClientOptions`) | Environment variable | Default |
