@@ -90,7 +90,18 @@ public class TracerTests
         Assert.Throws<InvalidOperationException>(() =>
             Tracer.Trace<int>("fails", null, () => throw new InvalidOperationException("boom")));
         var t = Assert.Single(traces);
-        Assert.Equal("boom", t.Row["error"]);
+        Assert.Equal("boom", t.Row["Exceptions"]);
+    }
+
+    [Fact]
+    public void Tool_steps_send_function_name_and_arguments()
+    {
+        var traces = Capture();
+        Tracer.Trace("root", null, () => Tracer.Trace("calculator", new { expression = "1+1" }, () => 2, StepType.Tool));
+        var tool = Children(Steps(Assert.Single(traces))[0]).Single();
+        Assert.Equal("tool", tool["type"]);
+        Assert.Equal("calculator", tool["functionName"]);
+        Assert.NotNull(tool["arguments"]);
     }
 
     [Fact]
