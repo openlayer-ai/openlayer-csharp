@@ -35,6 +35,16 @@ namespace Openlayer.Tracing
 
         /// <summary>Called when a trace cannot be published. Publishing never throws into your code.</summary>
         public Action<CompletedTrace, Exception>? OnPublishError { get; set; }
+
+        /// <summary>
+        /// Log what the tracer does: the configuration it resolved, each trace, why a trace is not
+        /// published, and each publish request with its status. Defaults to <c>true</c> when
+        /// <c>OPENLAYER_LOG=debug</c>. The API key is masked and row values are not logged.
+        /// </summary>
+        public bool? Debug { get; set; }
+
+        /// <summary>Receives the debug messages. Defaults to stderr.</summary>
+        public Action<string>? Logger { get; set; }
     }
 
     /// <summary>A finished trace: the row and the stream config sent to the inference pipeline.</summary>
@@ -88,6 +98,8 @@ namespace Openlayer.Tracing
         private static TracerOptions s_options = new TracerOptions();
         private static OpenlayerClient? s_client;
         private static bool s_clientFailed;
+        private static bool s_configLogged;
+        private static int s_exitHookRegistered;
 
         /// <summary>Replace the tracer configuration.</summary>
         public static void Configure(TracerOptions options)
@@ -97,6 +109,7 @@ namespace Openlayer.Tracing
                 s_options = options ?? throw new ArgumentNullException(nameof(options));
                 s_client = null;
                 s_clientFailed = false;
+                s_configLogged = false;
             }
         }
 
@@ -305,6 +318,13 @@ namespace Openlayer.Tracing
 
             if (parent == null)
             {
+                var options = s_options;
+                if (DebugLog.IsEnabled(options.Debug))
+                {
+                    LogConfigOnce(options);
+                    DebugLog.Write(options.Logger, $"trace started: root step '{name}' ({type})");
+                }
+
                 step.Trace = new TraceContext { Root = step, InferencePipelineId = inferencePipelineId };
                 if (s_userId.Value != null)
                 {
@@ -345,6 +365,7 @@ namespace Openlayer.Tracing
                 options = s_options;
             }
 
+            var debug = DebugLog.IsEnabled(options.Debug);
             CompletedTrace completed;
             try
             {
@@ -352,8 +373,16 @@ namespace Openlayer.Tracing
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"Openlayer: could not build the trace: {ex}");
+                if (debug) DebugLog.Write(options.Logger, $"trace '{step.Name}' dropped: could not build the row: {ex}");
                 return;
+            }
+
+            var inferenceId = completed.Row["inferenceId"];
+            if (debug)
+            {
+                DebugLog.Write(options.Logger,
+                    $"trace completed: '{step.Name}', inferenceId {inferenceId}, latency {(completed.Row["latency"] is double ms ? ms.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) : "?")} ms, " +
+                    $"columns [{string.Join(", ", completed.Row.Keys)}]");
             }
 
             try
@@ -362,19 +391,29 @@ namespace Openlayer.Tracing
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"Openlayer: OnTraceCompleted threw: {ex}");
+                if (debug) DebugLog.Write(options.Logger, $"OnTraceCompleted threw: {ex}");
             }
 
             if (!IsPublishEnabled(options))
             {
+                if (debug) DebugLog.Write(options.Logger, $"trace {inferenceId} not published: {PublishDisabledReason(options)}");
                 return;
             }
 
             if (string.IsNullOrWhiteSpace(completed.InferencePipelineId))
             {
-                System.Diagnostics.Debug.WriteLine(
-                    "Openlayer: trace not published. Set OPENLAYER_INFERENCE_PIPELINE_ID or TracerOptions.InferencePipelineId.");
+                if (debug)
+                {
+                    DebugLog.Write(options.Logger,
+                        $"trace {inferenceId} not published: no inference pipeline id. Set OPENLAYER_INFERENCE_PIPELINE_ID or TracerOptions.InferencePipelineId.");
+                }
+
                 return;
+            }
+
+            if (debug)
+            {
+                RegisterExitHook();
             }
 
             var task = Task.Run(() => PublishAsync(completed, options));
@@ -444,11 +483,15 @@ namespace Openlayer.Tracing
 
         private static async Task PublishAsync(CompletedTrace completed, TracerOptions options)
         {
+            var debug = DebugLog.IsEnabled(options.Debug);
+            var inferenceId = completed.Row["inferenceId"];
+            var watch = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 var client = GetClient(options);
                 if (client == null)
                 {
+                    if (debug) DebugLog.Write(options.Logger, $"trace {inferenceId} not published: there is no client (see the 'cannot create a client' message above)");
                     return;
                 }
 
@@ -465,19 +508,30 @@ namespace Openlayer.Tracing
                         new DataStreamPostRequestBody_rows { AdditionalData = TraceJson.ToAdditionalData(completed.Row) },
                     },
                 };
-                await client.InferencePipelines[pipelineId].DataStream.PostAsync(body).ConfigureAwait(false);
+                if (debug) DebugLog.Write(options.Logger, $"publishing trace {inferenceId} to pipeline {pipelineId}");
+                var response = await client.InferencePipelines[pipelineId].DataStream.PostAsync(body).ConfigureAwait(false);
+                if (debug)
+                {
+                    DebugLog.Write(options.Logger,
+                        $"published trace {inferenceId} to pipeline {pipelineId} in {watch.ElapsedMilliseconds} ms (response success: {response?.Success?.ToString() ?? "<none>"})");
+                }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine(
-                    $"Openlayer: could not publish trace {completed.Row["inferenceId"]} to pipeline {completed.InferencePipelineId}: {ex.Message}");
+                if (debug)
+                {
+                    var status = ex is Microsoft.Kiota.Abstractions.ApiException api ? $" HTTP {api.ResponseStatusCode}." : string.Empty;
+                    DebugLog.Write(options.Logger,
+                        $"could not publish trace {inferenceId} to pipeline {completed.InferencePipelineId} after {watch.ElapsedMilliseconds} ms.{status} {ex.GetType().FullName}: {ex.Message}");
+                }
+
                 try
                 {
                     options.OnPublishError?.Invoke(completed, ex);
                 }
                 catch (Exception callbackError)
                 {
-                    System.Diagnostics.Debug.WriteLine($"Openlayer: OnPublishError threw: {callbackError}");
+                    if (debug) DebugLog.Write(options.Logger, $"OnPublishError threw: {callbackError}");
                 }
             }
         }
@@ -498,16 +552,94 @@ namespace Openlayer.Tracing
 
                 try
                 {
-                    s_client = new OpenlayerClient(new OpenlayerClientOptions { ApiKey = options.ApiKey, BaseUrl = options.BaseUrl });
+                    s_client = new OpenlayerClient(new OpenlayerClientOptions
+                    {
+                        ApiKey = options.ApiKey,
+                        BaseUrl = options.BaseUrl,
+                        Debug = options.Debug,
+                        Logger = options.Logger,
+                    });
                 }
                 catch (OpenlayerException ex)
                 {
                     s_clientFailed = true;
-                    System.Diagnostics.Debug.WriteLine($"Openlayer: tracing cannot publish: {ex.Message}");
+                    if (DebugLog.IsEnabled(options.Debug))
+                    {
+                        DebugLog.Write(options.Logger, $"cannot create a client, so no trace is published: {ex.Message}");
+                    }
                 }
 
                 return s_client;
             }
+        }
+
+        private static string PublishDisabledReason(TracerOptions options) =>
+            options.PublishEnabled.HasValue
+                ? "TracerOptions.PublishEnabled is false"
+                : $"OPENLAYER_DISABLE_PUBLISH is '{Environment.GetEnvironmentVariable("OPENLAYER_DISABLE_PUBLISH")}'";
+
+        /// <summary>Log the resolved configuration once per <see cref="Configure"/>.</summary>
+        private static void LogConfigOnce(TracerOptions options)
+        {
+            lock (s_lock)
+            {
+                if (s_configLogged)
+                {
+                    return;
+                }
+
+                s_configLogged = true;
+            }
+
+            string pipeline;
+            if (options.InferencePipelineId != null)
+            {
+                pipeline = $"{options.InferencePipelineId} (from TracerOptions)";
+            }
+            else
+            {
+                var env = Environment.GetEnvironmentVariable("OPENLAYER_INFERENCE_PIPELINE_ID");
+                pipeline = string.IsNullOrWhiteSpace(env) ? "<missing>" : $"{env} (from OPENLAYER_INFERENCE_PIPELINE_ID)";
+            }
+
+            string client;
+            if (options.Client != null)
+            {
+                client = "custom client from TracerOptions.Client";
+            }
+            else
+            {
+                var apiKey = options.ApiKey ?? Environment.GetEnvironmentVariable("OPENLAYER_API_KEY");
+                var baseUrl = options.BaseUrl ?? Environment.GetEnvironmentVariable("OPENLAYER_BASE_URL") ?? OpenlayerClient.DefaultBaseUrl;
+                client = $"API key {DebugLog.Mask(apiKey)}, base URL {baseUrl}";
+            }
+
+            var publish = IsPublishEnabled(options) ? "enabled" : "disabled (" + PublishDisabledReason(options) + ")";
+            DebugLog.Write(options.Logger,
+                $"tracer config: SDK {OpenlayerClient.Version}, pipeline {pipeline}, {client}, publish {publish}");
+        }
+
+        /// <summary>
+        /// In debug mode, warn when the process exits while traces are still being sent. This is a
+        /// common reason why a short-lived process sends no data.
+        /// </summary>
+        private static void RegisterExitHook()
+        {
+            if (Interlocked.Exchange(ref s_exitHookRegistered, 1) != 0)
+            {
+                return;
+            }
+
+            AppDomain.CurrentDomain.ProcessExit += (_, __) =>
+            {
+                var options = s_options;
+                var pending = s_pending.Count;
+                if (pending > 0 && DebugLog.IsEnabled(options.Debug))
+                {
+                    DebugLog.Write(options.Logger,
+                        $"the process is exiting while {pending} trace(s) are still being sent. Call 'await Tracer.FlushAsync()' before exit.");
+                }
+            };
         }
 
         private static bool IsPublishEnabled(TracerOptions options)
