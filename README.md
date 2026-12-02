@@ -132,6 +132,44 @@ var client = new OpenlayerClient(new OpenlayerClientOptions
 });
 ```
 
+## Debugging
+
+If no data reaches Openlayer, set `OPENLAYER_LOG=debug` (the same variable as the Python and
+TypeScript SDKs) and run the app again. The SDK then writes what it does to stderr:
+
+```text
+[openlayer] tracer config: SDK 0.2.1, pipeline 182bd5e5-... (from OPENLAYER_INFERENCE_PIPELINE_ID), API key ...1234, base URL https://api.openlayer.com/v1, publish enabled
+[openlayer] trace started: root step 'answer' (UserCall)
+[openlayer] trace completed: 'answer', inferenceId 0e29d073-..., latency 10.0 ms, columns [inferenceTimestamp, inferenceId, output, latency, cost, tokens, steps, question]
+[openlayer] publishing trace 0e29d073-... to pipeline 182bd5e5-...
+[openlayer] HTTP POST https://api.openlayer.com/v1/inference-pipelines/182bd5e5-.../data-stream -> 401 Unauthorized (19 ms, request body 955 bytes): {"error":"Invalid API key","code":401}
+[openlayer] could not publish trace 0e29d073-... to pipeline 182bd5e5-... after 58 ms. HTTP 401. ...
+```
+
+| Message | Cause |
+|---|---|
+| No `[openlayer]` lines | The variable did not reach the process, or no code runs in a traced step. |
+| `trace started` but no `trace completed` | The root step was not disposed. |
+| `not published: no inference pipeline id` | Set `OPENLAYER_INFERENCE_PIPELINE_ID`. |
+| `cannot create a client` | `OPENLAYER_API_KEY` is missing. |
+| `HTTP ... -> 401` / `404` | The API key is wrong, or the pipeline does not exist in its workspace. |
+| `HTTP ... failed after ... ms` | Network error: DNS, proxy, firewall or timeout. |
+| `the process is exiting while N trace(s) are still being sent` | Call `await Tracer.FlushAsync()` before exit. |
+
+The API key is masked and row values are not logged. To send the messages to your own logger,
+or to turn debug output on in code:
+
+```csharp
+Tracer.Configure(new TracerOptions
+{
+    Debug = true,
+    Logger = message => logger.LogInformation("{Message}", message), // default: stderr
+});
+```
+
+`OpenlayerClientOptions` has the same `Debug` and `Logger` options for direct API calls. HTTP
+requests are not logged when you pass your own `HttpClient`.
+
 ## Errors
 
 Non-2xx responses throw `Microsoft.Kiota.Abstractions.ApiException`; `ResponseStatusCode` holds the HTTP status. A missing API key throws `Openlayer.OpenlayerException`.
