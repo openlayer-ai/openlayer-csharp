@@ -27,6 +27,16 @@ namespace Openlayer
         /// handler chain (retry with backoff on 429/503/504, redirects, compression).
         /// </summary>
         public HttpClient? HttpClient { get; set; }
+
+        /// <summary>
+        /// Log each HTTP request: method, URL, status, time, and the response body of a failed
+        /// request. Defaults to <c>true</c> when <c>OPENLAYER_LOG=debug</c>. Headers (and so the API
+        /// key) are never logged. Has no effect with a custom <see cref="HttpClient"/>.
+        /// </summary>
+        public bool? Debug { get; set; }
+
+        /// <summary>Receives the debug messages. Defaults to stderr.</summary>
+        public Action<string>? Logger { get; set; }
     }
 
     /// <summary>
@@ -72,7 +82,29 @@ namespace Openlayer
                 ?? Environment.GetEnvironmentVariable("OPENLAYER_BASE_URL")
                 ?? DefaultBaseUrl;
 
-            var httpClient = options.HttpClient ?? KiotaClientFactory.Create();
+            var debug = DebugLog.IsEnabled(options.Debug);
+            HttpClient httpClient;
+            if (options.HttpClient != null)
+            {
+                httpClient = options.HttpClient;
+                if (debug)
+                {
+                    DebugLog.Write(options.Logger, $"client: base URL {baseUrl}, API key {DebugLog.Mask(apiKey)}, custom HttpClient (HTTP requests are not logged)");
+                }
+            }
+            else if (debug)
+            {
+                // Last in the chain, so each retry attempt is logged with its own status.
+                var handlers = KiotaClientFactory.CreateDefaultHandlers();
+                handlers.Add(new DebugLog.HttpHandler(options.Logger));
+                httpClient = KiotaClientFactory.Create(handlers);
+                DebugLog.Write(options.Logger, $"client: base URL {baseUrl}, API key {DebugLog.Mask(apiKey)}, SDK {Version}");
+            }
+            else
+            {
+                httpClient = KiotaClientFactory.Create();
+            }
+
             if (options.HttpClient == null)
             {
                 httpClient.Timeout = options.Timeout ?? TimeSpan.FromSeconds(60);

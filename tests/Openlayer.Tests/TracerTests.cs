@@ -220,17 +220,154 @@ public class TracerTests
         Assert.Empty(handler.Requests);
     }
 
+    private static List<string> CaptureDebug(TracerOptions options)
+    {
+        var lines = new List<string>();
+        options.Logger = line => { lock (lines) lines.Add(line); };
+        Tracer.Configure(options);
+        return lines;
+    }
+
+    private static string Joined(List<string> lines)
+    {
+        lock (lines) return string.Join("\n", lines);
+    }
+
+    [Fact]
+    public void Debug_is_off_by_default()
+    {
+        Environment.SetEnvironmentVariable("OPENLAYER_LOG", null);
+        var lines = CaptureDebug(new TracerOptions { PublishEnabled = false });
+
+        Tracer.Trace("root", null, () => 1);
+
+        Assert.Empty(lines);
+    }
+
+    [Fact]
+    public void Debug_explains_a_missing_pipeline_id()
+    {
+        var previous = Environment.GetEnvironmentVariable("OPENLAYER_INFERENCE_PIPELINE_ID");
+        Environment.SetEnvironmentVariable("OPENLAYER_INFERENCE_PIPELINE_ID", null);
+        Environment.SetEnvironmentVariable("OPENLAYER_LOG", "debug");
+        try
+        {
+            var lines = CaptureDebug(new TracerOptions { ApiKey = "sk-test-1234567890abcd", PublishEnabled = true });
+
+            Tracer.Trace("root", new { question = "q" }, () => "a");
+
+            var log = Joined(lines);
+            Assert.All(lines, l => Assert.StartsWith("[openlayer] ", l));
+            Assert.Contains("tracer config:", log);
+            Assert.Contains("pipeline <missing>", log);
+            Assert.Contains("API key ...abcd", log);
+            Assert.DoesNotContain("sk-test", log);
+            Assert.Contains("trace started: root step 'root'", log);
+            Assert.Contains("trace completed: 'root'", log);
+            Assert.Contains("question", log);
+            Assert.Contains("not published: no inference pipeline id", log);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("OPENLAYER_LOG", null);
+            Environment.SetEnvironmentVariable("OPENLAYER_INFERENCE_PIPELINE_ID", previous);
+        }
+    }
+
+    [Fact]
+    public void Debug_explains_disabled_publishing()
+    {
+        var lines = CaptureDebug(new TracerOptions { Debug = true, InferencePipelineId = PipelineId, PublishEnabled = false });
+
+        Tracer.Trace("root", null, () => 1);
+
+        Assert.Contains("not published: TracerOptions.PublishEnabled is false", Joined(lines));
+    }
+
+    [Fact]
+    public async Task Debug_logs_a_successful_publish()
+    {
+        var client = new OpenlayerClient(new OpenlayerClientOptions { ApiKey = "k", HttpClient = new HttpClient(new RecordingHandler()) });
+        var lines = CaptureDebug(new TracerOptions { Debug = true, InferencePipelineId = PipelineId, Client = client });
+
+        Tracer.Trace("root", null, () => 1);
+        await Tracer.FlushAsync(TimeSpan.FromSeconds(10));
+
+        var log = Joined(lines);
+        Assert.Contains($"publishing trace", log);
+        Assert.Contains($"published trace", log);
+        Assert.Contains("response success: True", log);
+    }
+
+    [Fact]
+    public async Task Debug_logs_a_failed_publish_with_the_status()
+    {
+        var handler = new RecordingHandler(HttpStatusCode.Unauthorized, "{\"error\":\"invalid key\"}");
+        var client = new OpenlayerClient(new OpenlayerClientOptions { ApiKey = "k", HttpClient = new HttpClient(handler) });
+        Exception? reported = null;
+        var lines = CaptureDebug(new TracerOptions
+        {
+            Debug = true,
+            InferencePipelineId = PipelineId,
+            Client = client,
+            OnPublishError = (_, ex) => reported = ex,
+        });
+
+        Tracer.Trace("root", null, () => 1);
+        await Tracer.FlushAsync(TimeSpan.FromSeconds(10));
+
+        Assert.NotNull(reported);
+        var log = Joined(lines);
+        Assert.Contains("could not publish trace", log);
+        Assert.Contains("HTTP 401", log);
+    }
+
+    [Fact]
+    public async Task Debug_http_handler_logs_the_status_and_error_body_but_not_headers()
+    {
+        var lines = new List<string>();
+        var handler = new DebugLog.HttpHandler(lines.Add)
+        {
+            InnerHandler = new RecordingHandler(HttpStatusCode.NotFound, "{\"error\":\"pipeline not found\"}"),
+        };
+        using var http = new HttpClient(handler);
+        var request = new HttpRequestMessage(HttpMethod.Post, "https://example.test/v1/inference-pipelines/x/data-stream")
+        {
+            Content = new StringContent("{}"),
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "secret-key");
+
+        var response = await http.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Contains("pipeline not found", await response.Content.ReadAsStringAsync());
+        var line = Assert.Single(lines);
+        Assert.Contains("HTTP POST https://example.test/v1/inference-pipelines/x/data-stream -> 404 NotFound", line);
+        Assert.Contains("request body 2 bytes", line);
+        Assert.Contains("pipeline not found", line);
+        Assert.DoesNotContain("secret-key", line);
+    }
+
     private sealed class RecordingHandler : HttpMessageHandler
     {
+        private readonly HttpStatusCode _status;
+        private readonly string _body;
+
+        public RecordingHandler(HttpStatusCode status = HttpStatusCode.OK, string body = "{\"success\":true}")
+        {
+            _status = status;
+            _body = body;
+        }
+
         public ConcurrentQueue<(string Uri, string Body)> Requests { get; } = new();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var body = request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
             Requests.Enqueue((request.RequestUri!.ToString(), body));
-            return new HttpResponseMessage(HttpStatusCode.OK)
+            return new HttpResponseMessage(_status)
             {
-                Content = new StringContent("{\"success\":true}", Encoding.UTF8, "application/json"),
+                Content = new StringContent(_body, Encoding.UTF8, "application/json"),
             };
         }
     }
