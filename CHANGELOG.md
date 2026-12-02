@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/openlayer-ai/openlayer-csharp/compare/v0.2.1...v0.3.0) (2026-12-02)
+
+
+### Features
+
+* **tracing:** add OPENLAYER_LOG=debug output for the tracer and HTTP client ([af171b4](https://github.com/openlayer-ai/openlayer-csharp/commit/af171b417e1940e644411d20ec4ac173076b2c09))
+* **tracing:** add OPENLAYER_LOG=debug output for the tracer and HTTP client ([7e5d8d5](https://github.com/openlayer-ai/openlayer-csharp/commit/7e5d8d57a7b49027c9613cf8230beff5dc75ce57))
+
 ## [0.2.1](https://github.com/openlayer-ai/openlayer-csharp/compare/v0.2.0...v0.2.1) (2026-11-30)
 
 
